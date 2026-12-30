@@ -27,15 +27,20 @@ for (const dtt::Note& n : r->notes) {
 }
 ```
 
+This is the C++ API. For a library to load at run time, or for another language, there is a C ABI over the same
+pipeline: `cpp/include/dettato/libdettato_v1.h` documents it. What this page says about devices, memory, threads and
+results holds for both.
+
 ## Devices
 
 `availableDevices()` lists the GPUs ggml finds (Metal, or Vulkan devices in the loader's order), then the CPU, always
-last. Each `Device` has a `name`, a `backend` (`"Metal"`, `"Vulkan"` or `"CPU"`), `integrated` and `memory_total`
+last. Each `Device` has an `id` (ggml's name for it, like `"Vulkan1"`, `"MTL0"` or `"CPU"`), a `name`, a `backend` (`"Metal"`, `"Vulkan"` or `"CPU"`), `integrated` and `memory_total`
 (bytes, 0 when unknown). The list is built once per process; the first call can take a second (the Vulkan loader). On
 Windows, a build with the Vulkan backend on a machine without a Vulkan loader (`vulkan-1.dll`) lists the CPU alone.
 
-`LoadOptions::device` is an index into that list. Left empty, `load()` picks the first discrete GPU, else the first
-integrated one, else the CPU; when that GPU cannot run one of the networks, cannot start or has no room for the weights,
+`LoadOptions::device` is an index into that list. Left empty, `load()` picks `defaultDevice()`: the first discrete GPU
+(Apple's count as one), else the CPU. An integrated GPU is only used when asked for: on the two machines measured it is
+slower than the CPU. (Upstream picks it before the CPU.) When the discrete GPU cannot run one of the networks, cannot start or has no room for the weights,
 it loads on the CPU instead and `error_detail` says why. A device chosen by index is never swapped: it loads there or
 fails.
 

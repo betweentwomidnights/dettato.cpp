@@ -24,14 +24,22 @@ python3 py/fetch.py models/                       # from the repository root: de
 cd cpp && DETTATO_TEST_MODEL=$PWD/../models/dettato-f16.gguf ctest --preset cpu
 ```
 
+`dettato_abi_test` is a plain C program that loads libdettato the way a plugin does and checks its contract: struct
+sizes, defaults, every error status, progress, cancelling and a transcription. CTest runs it, with the model when
+`DETTATO_TEST_MODEL` is set. By hand:
+
+```bash
+dettato_abi_test /full/path/to/libdettato.so 0.1.0 [MODEL [DEVICE [AUDIO.f32 RATE]]]
+```
+
 CI runs the `[pure]` tests on Linux (GCC, Clang), macOS (arm64, Metal) and Windows (MSVC, without and with the Vulkan
 backend), and the `[model]` tests on Linux, macOS and the Windows Vulkan build. No CI machine has a GPU ggml can use,
 so everywhere the GPU test skips and the networks run on the CPU: the macOS runners' GPU (Apple's paravirtual device)
 cannot run ggml-metal's matmuls, and there the Auto test checks the fall-back to the CPU; the Windows runners have no
 Vulkan device, and no Vulkan loader either once the SDK comes from the cache, which is the case the delay-loaded
-`vulkan-1.dll` and the loader check are for. Linux and macOS also build and test against the ggml muscriptor.cpp pins (the DamRsn/ggml v0.23 fork),
-and Linux builds the Vulkan backend on both ggml versions. The GPU test itself runs on the development machine (an RTX
-5060, on both ggml versions).
+`vulkan-1.dll` and the loader check are for. Linux also builds and tests against ggml v1.0.0, which upstream uses. The GPU test itself runs on a
+development machine (upstream: an RTX 5060; this fork: Intel integrated graphics, the first GPU of a laptop whose RTX
+5070 is the second).
 
 ## Parity with the PyTorch package
 
