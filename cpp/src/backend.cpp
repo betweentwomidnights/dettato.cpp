@@ -6,7 +6,9 @@
 #include <mutex>
 #include <thread>
 
+#ifndef DETTATO_BACKEND_DL
 #include <ggml-cpu.h>
+#endif
 
 #include "common.hpp"
 #include "log.hpp"
@@ -55,7 +57,9 @@ size_t Backend::deviceCount()
         if (LoadLibraryW(L"vulkan-1.dll") == nullptr) {
             return 0; // no Vulkan loader: the first Vulkan call would fault (see the header)
         }
+#endif
 
+#if defined(_WIN32) && (defined(DETTATO_HAS_VULKAN) || defined(DETTATO_BACKEND_DL))
         // Implicit Vulkan layers, which screen recorders and overlays install system-wide, can crash the driver when
         // ggml creates its device (found by muscriptor.cpp): keep them out of the instance created here. The loader
         // reads the variable in vkCreateInstance only; a value that is already set is left alone.
@@ -66,11 +70,14 @@ size_t Backend::deviceCount()
         size_t n = 0;
 
         try {
+#ifdef DETTATO_BACKEND_DL
+            loadBackends();
+#endif
             n = ggml_backend_dev_count();
         } catch (...) {
             n = 0; // a backend that throws while it lists its devices (a broken driver) leaves the CPU
         }
-#if defined(_WIN32) && defined(DETTATO_HAS_VULKAN)
+#if defined(_WIN32) && (defined(DETTATO_HAS_VULKAN) || defined(DETTATO_BACKEND_DL))
         if (set) {
             SetEnvironmentVariableW(layers, nullptr);
         }
@@ -110,6 +117,32 @@ namespace
         throw Failure(Error::DeviceUnavailable,
                       format("could not start %s: %s", ggml_backend_dev_description(dev), refused.at(dev).c_str()));
     }
+
+    /** The CPU backend, which is ggml's own library when the backends are loaded at run time. */
+    ggml_backend_ptr startCpu(int n_threads, ggml_abort_callback should_abort, void* user)
+    {
+#ifdef DETTATO_BACKEND_DL
+        Backend::deviceCount(); // loads the backends
+        ggml_backend_dev_t dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+        DTT_REQUIRE(Error::DeviceUnavailable, dev != nullptr, "no ggml CPU backend beside the library");
+        ggml_backend_ptr backend {ggml_backend_dev_init(dev, nullptr)};
+        DTT_REQUIRE(Error::OutOfMemory, backend != nullptr, "could not initialise the CPU backend");
+        ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
+        const auto set_threads = reinterpret_cast<ggml_backend_set_n_threads_t>(
+            ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_n_threads"));
+        const auto set_abort = reinterpret_cast<ggml_backend_set_abort_callback_t>(
+            ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_abort_callback"));
+        DTT_CHECK(set_threads != nullptr && set_abort != nullptr, "the CPU backend lacks a function");
+        set_threads(backend.get(), n_threads);
+        set_abort(backend.get(), should_abort, user);
+#else
+        ggml_backend_ptr backend {ggml_backend_cpu_init()};
+        DTT_REQUIRE(Error::OutOfMemory, backend != nullptr, "could not initialise the CPU backend");
+        ggml_backend_cpu_set_n_threads(backend.get(), n_threads);
+        ggml_backend_cpu_set_abort_callback(backend.get(), should_abort, user);
+#endif
+        return backend;
+    }
 } // namespace
 
 Backend::Backend(const std::string& device, int n_threads)
@@ -127,12 +160,17 @@ Backend::Backend(const std::string& device, int n_threads)
         DTT_REQUIRE(Error::DeviceUnavailable, i < deviceCount(), "no device %zu (%zu devices)", i, deviceCount());
         dev = ggml_backend_dev_get(i);
     } else if (device == "gpu" || device == "auto") {
-        // Discrete before integrated.
+        // A discrete GPU (ggml counts Apple's as one). An integrated one is slower than the CPU: 35.5 s against 30.5 s
+        // for 30 s of audio (Intel graphics on a Core Ultra laptop), so "auto" leaves it for a caller to name.
         for (auto want: {GGML_BACKEND_DEVICE_TYPE_GPU, GGML_BACKEND_DEVICE_TYPE_IGPU}) {
             for (size_t i = 0; i < deviceCount() && dev == nullptr; i++) {
                 if (ggml_backend_dev_type(ggml_backend_dev_get(i)) == want) {
                     dev = ggml_backend_dev_get(i);
                 }
+            }
+
+            if (device == "auto") {
+                break;
             }
         }
 
@@ -149,11 +187,8 @@ Backend::Backend(const std::string& device, int n_threads)
         mIsCpu = false;
         mName = std::string(ggml_backend_dev_name(dev)) + " (" + ggml_backend_dev_description(dev) + ")";
     } else {
-        mBackend.reset(ggml_backend_cpu_init());
-        DTT_REQUIRE(Error::OutOfMemory, mBackend != nullptr, "could not initialise the CPU backend");
-        ggml_backend_cpu_set_n_threads(mBackend.get(), mThreads);
-        ggml_backend_cpu_set_abort_callback(
-            mBackend.get(),
+        mBackend = startCpu(
+            mThreads,
             [](void* self) {
                 const auto& f = static_cast<Backend*>(self)->mCancel;
                 return f && f();

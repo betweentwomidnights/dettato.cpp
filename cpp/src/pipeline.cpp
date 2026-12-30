@@ -71,7 +71,8 @@ namespace
         return {ggml_backend_dev_description(dev),
                 backendName(ggml_backend_dev_backend_reg(dev)),
                 ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_IGPU,
-                total};
+                total,
+                ggml_backend_dev_name(dev)};
     }
 
     struct Gpu {
@@ -106,7 +107,7 @@ namespace
 
     Device cpuDevice()
     {
-        return {"CPU", "CPU", false, 0};
+        return {"CPU", "CPU", false, 0, "CPU"};
     }
 } // namespace
 
@@ -120,6 +121,17 @@ std::vector<Device> availableDevices()
 
     devices.push_back(cpuDevice());
     return devices;
+}
+
+size_t defaultDevice()
+{
+    size_t i = 0;
+
+    while (i < gpus().size() && gpus()[i].device.integrated) {
+        i++;
+    }
+
+    return i; // past the GPUs is the CPU
 }
 
 namespace
@@ -278,17 +290,13 @@ std::expected<Pipeline, Error> Pipeline::load(const std::filesystem::path& path,
         std::error_code ec;
         DTT_REQUIRE(Error::FileNotFound, std::filesystem::is_regular_file(path, ec), "%s", file.c_str());
 
-        std::string device = gpus().empty() ? "cpu" : "gpu";
-
-        if (options.device) {
-            const size_t i = *options.device;
-            DTT_REQUIRE(Error::DeviceUnavailable,
-                        i <= gpus().size(),
-                        "device %zu does not exist (%zu devices)",
-                        i,
-                        gpus().size() + 1);
-            device = i < gpus().size() ? std::to_string(gpus()[i].index) : "cpu";
-        }
+        const size_t i = options.device.value_or(defaultDevice());
+        DTT_REQUIRE(Error::DeviceUnavailable,
+                    i <= gpus().size(),
+                    "device %zu does not exist (%zu devices)",
+                    i,
+                    gpus().size() + 1);
+        const std::string device = i < gpus().size() ? std::to_string(gpus()[i].index) : "cpu";
 
         std::unique_ptr<Impl> impl;
 
