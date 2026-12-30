@@ -1,0 +1,295 @@
+# Builds the Windows, Linux and signed, notarized macOS packages for a release. Adapted from stems.cpp's release.yml.
+# A dispatch with no tag is a dry run: it keeps the packages as workflow artifacts and publishes nothing.
+name: release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: existing release tag to build and attach to (e.g. v0.1.0); empty for a dry run
+        required: false
+        type: string
+      platforms:
+        description: which packages to build (a release event builds all three)
+        required: false
+        type: choice
+        options: [all, windows, macos, linux]
+        default: all
+      macos_runner:
+        description: where the macOS package builds; self-hosted is the maintainer's Mac, for when no hosted macOS runner is free
+        required: false
+        type: choice
+        options: [hosted, self-hosted]
+        default: hosted
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  windows:
+    name: windows-x64 (cpu + vulkan)
+    # Pinned: ci/package-windows.ps1 asks for the Visual Studio 2022 generator by name.
+    runs-on: windows-2022
+    if: github.event_name == 'release' || (inputs.platforms != 'macos' && inputs.platforms != 'linux')
+    timeout-minutes: 90
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      VULKAN_VERSION: 1.4.350.0
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.ref }}
+          submodules: recursive
+
+      - name: Choose the version
+        shell: pwsh
+        run: |
+          if ($env:TAG) {
+            $version = $env:TAG
+          } else {
+            $match = Select-String -Path cpp/CMakeLists.txt -Pattern 'project\(dettato_ggml VERSION (\d+\.\d+\.\d+)'
+            if (-not $match) { throw "no project(VERSION) in cpp/CMakeLists.txt" }
+            $version = "v" + $match.Matches[0].Groups[1].Value
+          }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "packaging $version$(if (-not $env:TAG) { ' (dry run)' })"
+
+      - name: Cache Vulkan SDK
+        id: cache-vulkan
+        uses: actions/cache@v4
+        with:
+          path: C:\VulkanSDK\${{ env.VULKAN_VERSION }}
+          key: vulkan-sdk-${{ env.VULKAN_VERSION }}-windows-2022
+
+      - name: Install Vulkan SDK
+        if: steps.cache-vulkan.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP "vulkansdk.exe"
+          curl.exe -fsSL -o $installer "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe"
+          if ($LASTEXITCODE -ne 0) { throw "could not download the Vulkan SDK $env:VULKAN_VERSION" }
+          $run = Start-Process -FilePath $installer -WindowStyle Hidden -Wait -PassThru `
+            -ArgumentList "--accept-licenses", "--default-answer", "--confirm-command", "install"
+          if ($run.ExitCode -ne 0) { throw "the Vulkan SDK installer exited with $($run.ExitCode)" }
+
+      - name: Point at the Vulkan SDK
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\$env:VULKAN_VERSION"
+          $spirv = Join-Path $sdk "Lib\cmake\SPIRV-Headers\SPIRV-HeadersConfig.cmake"
+          if (-not (Test-Path $spirv)) { throw "the Vulkan SDK at $sdk has no SPIRV-Headers CMake config" }
+          "VULKAN_SDK=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "$sdk\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      # Checked against the sha256 in py/fetch.py. The package script runs the model tests with it, and one transcription
+      # through the staged dettato.dll from outside its folder, the way a plugin loads it.
+      - name: Fetch the check model
+        shell: pwsh
+        run: |
+          python py/fetch.py $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw "could not download the check model" }
+          "CHECK_MODEL=$env:RUNNER_TEMP\dettato-f16.gguf" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build, test, and package
+        shell: pwsh
+        run: ./ci/package-windows.ps1 -Version $env:VERSION -CheckModel $env:CHECK_MODEL
+
+      - name: Keep the packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: dettato-${{ env.VERSION }}-windows-x64
+          path: dist/
+          retention-days: 14
+
+      - name: Attest provenance
+        if: env.TAG != ''
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/*.zip'
+
+      - name: Attach to release
+        if: env.TAG != ''
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload $env:TAG (Get-ChildItem dist -File).FullName --clobber
+
+  macos:
+    name: macos-universal (metal + cpu)
+    # macOS 15: its Rosetta runs the x86_64 slice's AVX2 code, so CI tests both slices.
+    # Hosted macOS arm64 runners are often unavailable ("not acquired ... after
+    # multiple attempts"). A dispatch with macos_runner=self-hosted builds on the
+    # maintainer's Apple silicon Mac instead (docs/RUNTIME_RELEASE.md). Only a
+    # dispatch can choose it: a release event, or anything a pull request
+    # starts, has no inputs and runs hosted.
+    runs-on: ${{ inputs.macos_runner == 'self-hosted' && fromJSON('["self-hosted", "macOS", "ARM64"]') || 'macos-15' }}
+    if: github.event_name == 'release' || (inputs.platforms != 'windows' && inputs.platforms != 'linux')
+    timeout-minutes: ${{ inputs.macos_runner == 'self-hosted' && 180 || 90 }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      # Whether the Developer ID and notary secrets exist, without exposing them to every step.
+      HAVE_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' && secrets.APPLE_NOTARY_KEY_P8 != '' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.ref }}
+          submodules: recursive
+
+      # The package's x86_64 slice is tested under Rosetta.
+      - name: Check Rosetta
+        run: |
+          arch -x86_64 /usr/bin/true || {
+            echo "Rosetta is needed to test the x86_64 slice: softwareupdate --install-rosetta --agree-to-license"
+            exit 1
+          }
+
+      - name: Choose the version
+        run: |
+          if [ -n "$TAG" ]; then
+            version="$TAG"
+          else
+            version="v$(sed -nE 's/^project\(dettato_ggml VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' cpp/CMakeLists.txt)"
+            [ "$version" != v ] || { echo "no project(VERSION) in cpp/CMakeLists.txt"; exit 1; }
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "packaging $version$([ -z "$TAG" ] && echo ' (dry run)')"
+
+      # A published release must be signed and notarized; a dry run signs when it can.
+      - name: Require signing for a release
+        if: env.TAG != '' && env.HAVE_SIGNING != 'true'
+        run: |
+          echo "release builds need the MACOS_CERT_* and APPLE_* secrets"
+          exit 1
+
+      # The Developer ID identity goes into a throwaway keychain that only codesign may
+      # use, and the keychain and key files are deleted when the job ends.
+      - name: Import the Developer ID certificate
+        if: env.HAVE_SIGNING == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          keychain="$RUNNER_TEMP/dettato-signing.keychain-db"
+          password="$(openssl rand -hex 24)"
+          printf '%s' "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          # The search list as it was, for the cleanup step to restore: on a
+          # self-hosted Mac it is the maintainer's own.
+          security list-keychains -d user | tr -d '"' | sed 's/^ *//' > "$RUNNER_TEMP/keychains-before"
+          security list-keychains -d user -s "$keychain" $(cat "$RUNNER_TEMP/keychains-before")
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+          identity="$(security find-identity -v -p codesigning "$keychain" | grep "Developer ID Application" | grep "($APPLE_TEAM_ID)" | head -1 | awk '{print $2}')"
+          [ -n "$identity" ] || { echo "no Developer ID Application identity for team $APPLE_TEAM_ID in the certificate"; exit 1; }
+          printf '%s' "$APPLE_NOTARY_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          {
+            echo "DETTATO_SIGN_IDENTITY=$identity"
+            echo "DETTATO_NOTARY_KEY=$RUNNER_TEMP/notary.p8"
+            echo "DETTATO_NOTARY_KEY_ID=$APPLE_NOTARY_KEY_ID"
+            echo "DETTATO_NOTARY_ISSUER=$APPLE_NOTARY_ISSUER_ID"
+            echo "SIGNING_KEYCHAIN=$keychain"
+          } >> "$GITHUB_ENV"
+
+      - name: Fetch the check model
+        run: |
+          python3 py/fetch.py "$RUNNER_TEMP"
+          echo "CHECK_MODEL=$RUNNER_TEMP/dettato-f16.gguf" >> "$GITHUB_ENV"
+
+      - name: Build, test, sign, notarize, and package
+        run: |
+          args=(--version "$VERSION" --check-model "$CHECK_MODEL" --jobs 3)
+          [ -n "$TAG" ] && args+=(--require-signing)
+          ./ci/package-macos.sh "${args[@]}"
+
+      - name: Remove the signing keychain
+        if: always() && env.SIGNING_KEYCHAIN != ''
+        run: |
+          if [ -s "$RUNNER_TEMP/keychains-before" ]; then
+            security list-keychains -d user -s $(cat "$RUNNER_TEMP/keychains-before") || true
+          fi
+          security delete-keychain "$SIGNING_KEYCHAIN" || true
+          rm -f "$RUNNER_TEMP/keychains-before"
+          rm -f "$RUNNER_TEMP/notary.p8"
+
+      - name: Keep the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: dettato-${{ env.VERSION }}-macos-universal
+          path: dist/
+          retention-days: 14
+
+      - name: Attest provenance
+        if: env.TAG != ''
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/*.zip'
+
+      - name: Attach to release
+        if: env.TAG != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" dist/dettato-*-macos-universal.zip dist/SHA256SUMS-macos --clobber
+
+  linux:
+    name: Linux packages
+    # x64/ARM64 core and Vulkan packages (ci/package-linux.py), from the release
+    # tag when there is one. linux-attach publishes what it builds.
+    if: github.event_name == 'release' || inputs.platforms == 'all' || inputs.platforms == 'linux'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/linux-packaging.yml
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.tag }}
+
+  linux-attach:
+    name: Attach Linux packages
+    needs: linux
+    if: github.event.release.tag_name != '' || inputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Fetch both platforms' packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dettato-linux-*-vulkan
+          path: dist
+          merge-multiple: true
+
+      - name: Check the packages are this release's
+        working-directory: dist
+        run: |
+          for platform in linux-x64 linux-arm64; do
+            sha256sum -c "SHA256SUMS-$platform"
+            for part in core vulkan; do
+              test -f "dettato-$TAG-$platform-$part.zip"
+            done
+          done
+          test "$(ls *.zip | wc -l)" -eq 4
+
+      - name: Attest provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/*.zip'
+
+      - name: Attach to release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" dist/dettato-*-linux-*.zip dist/SHA256SUMS-linux-* --clobber

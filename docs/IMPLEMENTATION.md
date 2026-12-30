@@ -1,6 +1,6 @@
 # Implementation notes
 
-How the networks are mapped onto ggml v1.0.0, for anyone changing a graph. The code is in `cpp/src/<stage>/`; shared
+How the networks are mapped onto ggml v1.0.0 and later, for anyone changing a graph. The code is in `cpp/src/<stage>/`; shared
 pieces are `backend.hpp` (device and thread setup), `model_file.hpp` (the GGUF), `graph.hpp` (`StaticGraph`, `linear`,
 `readTensor`), `common.hpp` (`Failure`, the checks that throw it), `numeric.hpp` (sigmoid, rounding) and `dsp/` (STFT,
 resampler).
@@ -94,7 +94,7 @@ follows the Python package's maths, not its arithmetic: the results agree with t
 
 ## ggml versions
 
-The library builds on ggml v1.0.0 and on the v0.23 fork muscriptor.cpp pins (DamRsn/ggml `b01bbb8`), so a host can link
+The library builds on ggml v1.0.0, on 1.2.0 (this fork's submodule) and on the v0.23 fork muscriptor.cpp pins (DamRsn/ggml `b01bbb8`), so a host can link
 both libraries on one ggml. Two differences matter:
 
 - v1.0.0 sets a result's accumulation precision with `ggml_prec_set_acc`; before it, one function per op did.

@@ -127,6 +127,22 @@ TEST_CASE("the CPU is always the last device", "[pure][api]")
     CHECK(d.back().backend == "CPU");
 }
 
+TEST_CASE("Auto prefers a discrete GPU, then the CPU, and never an integrated GPU", "[pure][api]")
+{
+    const auto d = dtt::availableDevices();
+    const size_t chosen = dtt::defaultDevice();
+    REQUIRE(chosen < d.size());
+    CHECK(!d[chosen].integrated);
+
+    for (size_t i = 0; i < d.size(); i++) {
+        CHECK(!d[i].id.empty());
+
+        if (i < chosen) {
+            CHECK(d[i].integrated);
+        }
+    }
+}
+
 namespace
 {
 /** A file in the temporary directory, removed again at the end of the test. */
@@ -619,7 +635,7 @@ TEST_CASE("Auto loads on a GPU that runs everything, else on the CPU", "[model]"
                 why.c_str());
     const auto devs = dtt::availableDevices();
 
-    if (p->device().backend == "CPU" && devs.size() > 1) {
+    if (p->device().backend == "CPU" && dtt::defaultDevice() + 1 < devs.size()) {
         CHECK(!why.empty()); // it says why the GPU was passed over
     }
 

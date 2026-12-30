@@ -17,13 +17,19 @@ namespace dtt
  */
 int defaultThreadCount();
 
+/**
+ * In a GGML_BACKEND_DL build, registers the backends in the folder of the module this is linked into. For libdettato in
+ * a plugin that is the runtime's folder, where ggml's own default, the executable's folder, would be the DAW's.
+ */
+void loadBackends();
+
 /** The one ggml backend every network of a pipeline runs on. */
 class Backend
 {
 public:
     /**
-     * @param device "cpu", "gpu" (first GPU, else an error), "auto" (first GPU, else the CPU) or a device index into
-     *        ggml's device list.
+     * @param device "cpu", "gpu" (first discrete GPU, then integrated, else an error), "auto" (first discrete GPU, else
+     *        the CPU) or a device index into ggml's device list.
      * @param n_threads CPU threads; 0 picks defaultThreadCount().
      */
     Backend(const std::string& device, int n_threads);
@@ -67,7 +73,8 @@ public:
      * ggml_backend_dev_get. 0 where the registry must not be touched: creating it calls into every backend, and on a
      * Windows machine without a Vulkan loader a ggml with the Vulkan backend then faults, because hosts delay-load
      * vulkan-1.dll so that they still start there (muscriptor.cpp does; so does this project's own ggml). The CPU is
-     * not in question: it is never taken from the registry.
+     * not in question: it is never taken from the registry, except when the backends are loaded at run time
+     * (GGML_BACKEND_DL): then a missing loader only keeps the Vulkan backend's library from loading.
      */
     static size_t deviceCount();
 

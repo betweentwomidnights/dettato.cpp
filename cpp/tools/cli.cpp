@@ -1,12 +1,16 @@
-//   dettato_cli MODEL.gguf IN.wav [IN2.wav ...] -o OUTDIR [--device auto|cpu|N] [--threads N] [--no-drums]
-//               [--drums-only] [--only NAME[,NAME...]] [--verbose] [--list-devices]
+//   dettato_cli MODEL.gguf IN.wav [IN2.wav ...] -o OUTDIR [--device auto|cpu|N|ID] [--threads N] [--no-drums]
+//               [--drums-only] [--bass-line] [--no-corrections] [--only NAME[,NAME...]] [--verbose]
+//               [--list-devices] [--version]
 //
 // --drums-only runs the drum model alone (no pitched notes), --no-drums everything but it.
+// --bass-line is for a recording of one bass part, such as a separated stem: one track, one note at a time.
+// --no-corrections leaves the notes as upstream dettato.cpp writes them.
 // --only keeps the tracks whose instrument name contains one of the names (case-insensitive), e.g. --only drums.
+// --device takes a number or an id of --list-devices. auto is the first discrete GPU, else the CPU.
 // --verbose prints the library's log on stderr: the time of every stage, and why a device was passed over.
 //
 // Writes OUTDIR/<name>.mid and OUTDIR/<name>.json (tracks, note counts, tuning, drum model, timing), like the Python
-// CLI.
+// CLI. In the JSON a track also has its notes, as "events": [onset, offset, pitch, velocity], in seconds.
 
 #include <algorithm>
 #include <cctype>
@@ -52,7 +56,7 @@ int main(int argc, char** argv)
     std::vector<std::string> inputs;
     std::string model, out_dir = ".", device = "auto";
     int threads = 0;
-    bool drums = true, pitched = true, verbose = false;
+    bool drums = true, pitched = true, bass_line = false, corrections = true, verbose = false;
 
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -67,6 +71,10 @@ int main(int argc, char** argv)
             drums = false;
         } else if (a == "--drums-only") {
             pitched = false;
+        } else if (a == "--bass-line") {
+            bass_line = true;
+        } else if (a == "--no-corrections") {
+            corrections = false;
         } else if (a == "--verbose") {
             verbose = true;
         } else if (a == "--only") {
@@ -105,13 +113,18 @@ int main(int argc, char** argv)
             const auto d = dtt::availableDevices();
 
             for (size_t k = 0; k < d.size(); k++) {
-                std::printf("%2zu  %-7s %s%s\n",
+                std::printf("%2zu  %-8s %-7s %s%s%s\n",
                             k,
+                            d[k].id.c_str(),
                             d[k].backend.c_str(),
                             d[k].name.c_str(),
-                            d[k].integrated ? " (integrated)" : "");
+                            d[k].integrated ? " (integrated)" : "",
+                            k == dtt::defaultDevice() ? " [default]" : "");
             }
 
+            return 0;
+        } else if (a == "--version") {
+            std::puts(DETTATO_VERSION);
             return 0;
         } else if (model.empty()) {
             model = a;
@@ -122,8 +135,9 @@ int main(int argc, char** argv)
 
     if (model.empty() || inputs.empty()) {
         std::fprintf(stderr,
-                     "usage: %s MODEL.gguf IN.wav [...] -o OUTDIR [--device auto|cpu|N] [--threads N] [--no-drums]\n"
-                     "       [--drums-only] [--only NAME[,NAME...]] [--verbose] [--list-devices]\n",
+                     "usage: %s MODEL.gguf IN.wav [...] -o OUTDIR [--device auto|cpu|N|ID] [--threads N] [--no-drums]\n"
+                     "       [--drums-only] [--bass-line] [--no-corrections] [--only NAME[,NAME...]] [--verbose]\n"
+                     "       [--list-devices] [--version]\n",
                      argv[0]);
         return 2;
     }
@@ -139,16 +153,37 @@ int main(int argc, char** argv)
 
     if (device == "cpu") {
         lo.device = dtt::availableDevices().size() - 1;
-    } else if (device != "auto") {
+    } else if (!device.empty() && std::all_of(device.begin(), device.end(), [](unsigned char c) {
+                   return std::isdigit(c);
+               })) {
         lo.device = std::stoul(device);
+    } else if (device != "auto") {
+        const auto d = dtt::availableDevices();
+        const auto named = std::find_if(d.begin(), d.end(), [&](const dtt::Device& x) {
+            return lower(x.id) == lower(device);
+        });
+
+        if (named == d.end()) {
+            std::fprintf(stderr, "error: no device %s (see --list-devices)\n", device.c_str());
+            return 1;
+        }
+
+        lo.device = static_cast<size_t>(named - d.begin());
     }
+
+    std::string why;
+    lo.error_detail = &why;
 
     const auto t0 = std::chrono::steady_clock::now();
     auto pipe = dtt::Pipeline::load(model, lo);
 
     if (!pipe) {
-        std::fprintf(stderr, "error: %s\n", dtt::describe(pipe.error()));
+        std::fprintf(stderr, "error: %s: %s\n", dtt::describe(pipe.error()), why.c_str());
         return 1;
+    }
+
+    if (!why.empty()) {
+        std::fprintf(stderr, "%s\n", why.c_str());
     }
 
     std::fprintf(stderr,
@@ -170,6 +205,8 @@ int main(int argc, char** argv)
                                      return std::string("drums").find(o) != std::string::npos;
                                  }));
             to.pitched = pitched;
+            to.bass_line = bass_line;
+            to.corrections = corrections;
             const auto t = std::chrono::steady_clock::now();
             auto r = pipe->transcribe(a.samples, a.rate, to);
             const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
@@ -238,7 +275,17 @@ int main(int argc, char** argv)
             for (size_t k = 0; k < mt.size(); k++) {
                 js << (k ? ", " : "") << "{\"name\": \"" << jsonEscape(mt[k].name)
                    << "\", \"program\": " << mt[k].program << ", \"is_drum\": " << (mt[k].is_drum ? "true" : "false")
-                   << ", \"notes\": " << mt[k].notes.size() << "}";
+                   << ", \"notes\": " << mt[k].notes.size() << ", \"events\": [";
+
+                for (size_t e = 0; e < mt[k].notes.size(); e++) {
+                    const dtt::MidiNote& n = mt[k].notes[e];
+                    char event[96];
+                    std::snprintf(event, sizeof(event), "%s[%.4f, %.4f, %d, %d]", e ? ", " : "",
+                                  n.onset, n.offset, n.pitch, n.velocity);
+                    js << event;
+                }
+
+                js << "]}";
             }
 
             js << "]}\n";

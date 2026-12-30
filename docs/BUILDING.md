@@ -9,7 +9,11 @@
 - For the GPU: the Vulkan SDK (headers, loader, SPIR-V headers and `glslc`; on Ubuntu
   `apt install libvulkan-dev spirv-headers glslc`), or Xcode for Metal. Without either, the CPU backend is built.
 
-ggml v1.0.0 is fetched at configure time (pinned by commit), and Catch2 v3.11.0 when the tests are built.
+ggml is a submodule: `git submodule update --init ggml`, or clone with `--recurse-submodules`. Catch2 v3.11.0 is fetched
+when the tests are built.
+
+The submodule is betweentwomidnights/ggml at `fe905a4e`, ggml 1.2.0 and the commit mrt.cpp pins, so its fixes and its
+testing count for both. It descends from ggml v1.0.0, which upstream dettato.cpp builds on.
 
 ## Presets
 
@@ -37,11 +41,14 @@ Build trees go next to `cpp/` (`build`, `build-cpu`, ...). Without presets: `cma
 | `DETTATO_VULKAN` | ON when the Vulkan SDK is found (not on Apple) | the ggml Vulkan backend |
 | `DETTATO_METAL` | ON on Apple | the ggml Metal backend (shaders embedded in the library) |
 | `DETTATO_NATIVE` | OFF | build ggml for this machine's CPU only. Never for a binary you ship |
+| `DETTATO_SHARED` | ON at top level | libdettato: `dettato.dll`, `libdettato.so` or `libdettato.dylib`, the C ABI |
+| `GGML_BACKEND_DL` | OFF | ggml's backends as libraries that are loaded at run time, named `dettato-ggml*`; the release packages use it. Everything goes to one folder, `bin/`, and must stay together |
+| `GGML_CPU_ALL_VARIANTS` | OFF | with `GGML_BACKEND_DL`: one CPU backend per instruction set, picked when it starts. Without it the CPU backend is baseline x86-64 plus whatever ggml's options add |
 | `DETTATO_BUILD_TOOLS` | ON at top level | `dettato_cli`, `dettato_bench` and the parity tools |
 | `DETTATO_BUILD_TESTS` | ON at top level | `dettato_tests` (Catch2) |
-| `FETCHCONTENT_SOURCE_DIR_GGML` | | a local ggml checkout instead of fetching it |
+| `DETTATO_GGML_DIR` | `ggml/` | another ggml checkout instead of the submodule |
 
-The `DETTATO_VULKAN` / `DETTATO_METAL` / `DETTATO_NATIVE` options only apply when dettato.cpp fetches ggml itself. A host
+The `DETTATO_VULKAN` / `DETTATO_METAL` / `DETTATO_NATIVE` options only apply when dettato.cpp builds ggml itself. A host
 that provides ggml configures it.
 
 ## Using it from another CMake project
@@ -54,12 +61,13 @@ target_link_libraries(my_app PRIVATE dettato_ggml)
 ```
 
 A binary can only hold one copy of ggml. If the host already builds ggml (NeuralNote builds it for muscriptor.cpp), add
-ggml first: `dettato.cpp` sees the `ggml` target and links against it instead of fetching its own. That ggml can be
+ggml first: `dettato.cpp` sees the `ggml` target and links against it instead of building its own. That ggml can be
 v1.0.0, or the v0.23 fork muscriptor.cpp pins (DamRsn/ggml `b01bbb8`), so the two libraries can share one: add
-muscriptor.cpp first and dettato.cpp builds on its ggml. CI builds and tests dettato.cpp on both. For the CPU backend, `GGML_LLAMAFILE=ON` makes the small f32 matmuls of the drum and grouper graphs 2-4x
+muscriptor.cpp first and dettato.cpp builds on its ggml. Upstream's CI builds and tests dettato.cpp on both; this
+fork's tests its submodule and v1.0.0. For the CPU backend, `GGML_LLAMAFILE=ON` makes the small f32 matmuls of the drum and grouper graphs 2-4x
 faster.
 
-`DETTATO_BUILD_TOOLS` and `DETTATO_BUILD_TESTS` default to OFF under `add_subdirectory`.
+`DETTATO_BUILD_TOOLS`, `DETTATO_BUILD_TESTS` and `DETTATO_SHARED` default to OFF under `add_subdirectory`.
 
 ## Notes per platform
 
@@ -75,7 +83,7 @@ faster.
   model's.
 - **Windows**: CI builds with MSVC, CPU only and with the Vulkan backend (Vulkan SDK 1.4.363, Ninja, from a Visual
   Studio developer prompt so that ggml's shader generator finds `cl`), and with clang-cl and lld-link, which is how
-  NeuralNote builds it. It runs the tests on the CPU; Vulkan has not
-  run on a Windows GPU yet. With its own ggml, dettato.cpp delay-loads `vulkan-1.dll` and checks for it before the first
+  NeuralNote builds it. It runs the tests on the CPU. This
+  fork ran with Vulkan on an RTX 5070 Laptop GPU (MSVC, Vulkan SDK 1.4.350). With its own ggml, dettato.cpp delay-loads `vulkan-1.dll` and checks for it before the first
   Vulkan call, so a Vulkan build still starts, on the CPU, on a machine without Vulkan; inside a host that brings ggml
   (NeuralNote, through muscriptor.cpp) the same check applies.

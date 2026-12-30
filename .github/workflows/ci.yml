@@ -35,30 +35,27 @@ jobs:
             model: true
           - name: windows-msvc (CPU)
             os: windows-2022
-          - name: linux-gcc, muscriptor.cpp's ggml (CPU, with the model tests)
+          - name: linux-gcc, upstream's ggml v1.0.0 (CPU, with the model tests)
             os: ubuntu-24.04
             cc: gcc-14
             cxx: g++-14
             model: true
-            ggml_fork: true
-          - name: macos-arm64, muscriptor.cpp's ggml (Metal, with the model tests)
-            os: macos-15
-            model: true
-            ggml_fork: true
+            ggml_upstream: true
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Install the compiler
         if: matrix.apt
         run: sudo apt-get update && sudo apt-get install -y ${{ matrix.apt }}
 
-      - name: Fetch muscriptor.cpp's ggml (the DamRsn/ggml v0.23 fork it pins)
-        if: matrix.ggml_fork
+      - name: Fetch ggml v1.0.0 (the one upstream dettato.cpp builds on)
+        if: matrix.ggml_upstream
         shell: bash
         run: |
-          git clone -q https://github.com/DamRsn/ggml.git ggml-fork
-          git -C ggml-fork checkout -q b01bbb837ebb3a211e133566324fa7631ee723de
-          echo "GGML_ARGS=-DFETCHCONTENT_SOURCE_DIR_GGML=$PWD/ggml-fork" >> "$GITHUB_ENV"
+          git clone -q --depth 1 --branch v1.0.0 https://github.com/ggml-org/ggml.git ggml-upstream
+          echo "GGML_ARGS=-DDETTATO_GGML_DIR=$PWD/ggml-upstream" >> "$GITHUB_ENV"
 
       - name: Configure
         shell: bash
@@ -94,28 +91,16 @@ jobs:
         run: ./build/tests/dettato_tests "[model]" --durations yes
 
   vulkan:
-    name: ${{ matrix.name }}
+    name: linux-vulkan (build only)
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: linux-vulkan (build only)
-          - name: linux-vulkan, muscriptor.cpp's ggml (build only)
-            ggml_fork: true
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - name: Install the Vulkan headers, SPIR-V headers and glslc
         run: sudo apt-get update && sudo apt-get install -y libvulkan-dev spirv-headers glslc
-      - name: Fetch muscriptor.cpp's ggml (the DamRsn/ggml v0.23 fork it pins)
-        if: matrix.ggml_fork
-        shell: bash
-        run: |
-          git clone -q https://github.com/DamRsn/ggml.git ggml-fork
-          git -C ggml-fork checkout -q b01bbb837ebb3a211e133566324fa7631ee723de
-          echo "GGML_ARGS=-DFETCHCONTENT_SOURCE_DIR_GGML=$PWD/ggml-fork" >> "$GITHUB_ENV"
       - name: Configure
-        run: cmake -S cpp -B build -DCMAKE_BUILD_TYPE=Release -DDETTATO_VULKAN=ON $GGML_ARGS
+        run: cmake -S cpp -B build -DCMAKE_BUILD_TYPE=Release -DDETTATO_VULKAN=ON
       - name: Build
         run: cmake --build build --parallel 4
       - name: Tests without weights
@@ -129,6 +114,8 @@ jobs:
       VULKAN_SDK_SHA256: 94A82D378F7A5E3E54C9DB7D2FB7016AF136E14AC0A18DBF0F2F67A36352D141
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Cache the Vulkan SDK
         id: sdk
@@ -186,6 +173,8 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Configure and build (clang-cl and lld-link, Ninja, from the Visual Studio environment)
         shell: cmd

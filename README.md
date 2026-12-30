@@ -5,6 +5,26 @@ A C++ port of [dettato](https://github.com/kobimusic/dettato), KobiMusic's audio
 made it so dettato can be a backend for [NeuralNote](https://github.com/DamRsn/NeuralNote) next to
 [muscriptor.cpp](https://github.com/DamRsn/muscriptor.cpp), so the API is close to that one.
 
+> **This is betweentwomidnights' fork** of [hidude562/dettato.cpp](https://github.com/hidude562/dettato.cpp), taken at
+> commit `705b4f2`. The models, the port and nearly all of the code are upstream's. This fork adds what
+> [gary4juce](https://github.com/betweentwomidnights/gary4juce) and
+> [mrt.cpp](https://github.com/betweentwomidnights/mrt.cpp) need to ship it:
+>
+> - a C ABI, [`libdettato_v1.h`](cpp/include/dettato/libdettato_v1.h), so a plugin can load `dettato.dll` at run time
+>   without building any of this;
+> - ggml as a submodule ([betweentwomidnights/ggml](https://github.com/betweentwomidnights/ggml), the commit mrt.cpp
+>   uses) instead of a download, and an option to load its backends at run time under names of their own;
+> - a device order that skips integrated GPUs, which are slower than the CPU here: a discrete GPU, else the CPU;
+> - in `dettato_cli`: every note in the JSON, devices by name (`--device Vulkan1`), `--version`, and paths in any language on
+>   Windows;
+> - two corrections to the notes: a mode for bass stems that gets the octaves right, and one hit for one drum stroke
+>   ([docs/CORRECTIONS.md](docs/CORRECTIONS.md));
+> - scripts that package it for Windows, Linux and macOS ([docs/RUNTIME_RELEASE.md](docs/RUNTIME_RELEASE.md)).
+>
+> The networks and their graphs are untouched. With upstream's own ggml and `--no-corrections` this fork writes the same MIDI files, byte for
+> byte; [docs/PARITY.md](docs/PARITY.md#this-fork-against-upstream) has the check, and what the newer ggml changes.
+> Measurements elsewhere in these docs are upstream's.
+
 You give it a recording and it gives back the notes in instrument tracks, plus a drum track. A 4 minute song takes 12.2
 seconds on an RTX 5060. The Python package takes 20.7 seconds on the same card.
 
@@ -31,7 +51,7 @@ package ([docs/BENCHMARK.md](docs/BENCHMARK.md)).
 I ran it on Linux with Vulkan (an RTX 5060 and Intel integrated graphics) and on the CPU. CI builds and tests it on macOS
 and on Windows, but only on the CPU, since the CI machines have no GPU that ggml could use. Oli Larkin ran it on an
 Apple Silicon Mac, and found that the drum model could not run on Metal, so a song with drums failed there. His fix is
-merged now (pull request #1). Vulkan has not run on a Windows GPU yet.
+merged now (pull request #1). This fork also runs on Windows with Vulkan, on an RTX 5070 Laptop GPU.
 
 ## Speed
 
@@ -54,12 +74,13 @@ You need CMake 3.24 and a C++23 compiler (GCC 13, Clang 19 or Visual Studio 2022
 Xcode for Metal. Without them it builds for the CPU.
 
 ```bash
+git submodule update --init ggml
 cd cpp
 cmake --preset release
 cmake --build --preset release --parallel 4
 ```
 
-It fetches ggml v1.0.0 when it configures. [docs/BUILDING.md](docs/BUILDING.md) has the presets and options.
+[docs/BUILDING.md](docs/BUILDING.md) has the presets and options.
 
 ## Weights
 
@@ -78,7 +99,7 @@ with `py/convert.py`.
 ```c++
 #include "dettato/dettato.hpp"
 
-auto p = dtt::Pipeline::load("models/dettato-f16.gguf");   // picks a GPU if there is one
+auto p = dtt::Pipeline::load("models/dettato-f16.gguf");   // a discrete GPU, else the CPU
 if (!p) return fail(dtt::describe(p.error()));
 
 auto r = p->transcribe(samples, 44100.0);                   // mono float32 at the recording's own rate
@@ -97,7 +118,7 @@ has the rest.
 build/tools/dettato_cli models/dettato-f16.gguf song.wav -o out/
 ```
 
-It writes `out/song.mid` and `out/song.json`. It only reads WAV, so I would convert other formats with ffmpeg first.
+It writes `out/song.mid` and `out/song.json`, which has every note as `[onset, offset, pitch, velocity]` in seconds. It only reads WAV, so I would convert other formats with ffmpeg first.
 
 ### Filter CLI output by instrument
 
@@ -112,6 +133,16 @@ input fails without writing output and reports the available track names.
 Use `--drums-only` to run only the drum model. It skips the pitched models, so
 it is several times faster, and the output has the drum track alone.
 
+Use `--bass-line` for a separated bass stem. It writes one bass track, one note at
+a time, and gets more octaves right ([docs/CORRECTIONS.md](docs/CORRECTIONS.md)).
+
+## Using It From a Plugin or Another Language
+
+`dettato.dll` (`libdettato.so`, `libdettato.dylib`) has a C interface with one exported function, `dettato_get_api`.
+[`libdettato_v1.h`](cpp/include/dettato/libdettato_v1.h) documents it, and
+[`abi_test.c`](cpp/tests/abi_test.c) is a complete example. The contract is the one
+[stems.cpp](https://github.com/betweentwomidnights/stems.cpp) has.
+
 ## Using It From CMake
 
 ```cmake
@@ -120,7 +151,7 @@ target_link_libraries(my_app PRIVATE dettato_ggml)
 ```
 
 If the host already builds ggml (NeuralNote builds it for muscriptor.cpp), add ggml first. Then dettato.cpp links to that ggml
-instead of fetching a second copy, since a binary can only have one ggml. It works with ggml v1.0.0 and with the older ggml
+instead of its submodule, since a binary can only have one ggml. It works with ggml v1.0.0 and with the older ggml
 that muscriptor.cpp uses, so NeuralNote can build both on one ggml.
 
 ## Docs
@@ -134,6 +165,7 @@ that muscriptor.cpp uses, so NeuralNote can build both on one ggml.
 | [PARITY.md](docs/PARITY.md) | how close each stage is to the PyTorch package |
 | [TESTING.md](docs/TESTING.md) | the tests and the parity tools |
 | [IMPLEMENTATION.md](docs/IMPLEMENTATION.md) | how the models map onto ggml |
+| [RUNTIME_RELEASE.md](docs/RUNTIME_RELEASE.md) | the release packages and how a host loads them |
 
 ## Contributing
 
@@ -152,6 +184,7 @@ that muscriptor.cpp uses, so NeuralNote can build both on one ggml.
 
 ## License
 
-Apache-2.0, the same as dettato's code and weights. It includes pocketfft (BSD-3-Clause) and fetches ggml (MIT) and Catch2
-(BSL-1.0) when it builds. The grouper's decode has a port of SciPy's `linear_sum_assignment` (BSD-3-Clause): it is credited
+Apache-2.0, the same as dettato's code and weights. It includes pocketfft (BSD-3-Clause), builds
+on ggml (MIT) and fetches Catch2 (BSL-1.0) for its tests. The packaging scripts and the shape of the C ABI come from
+stems.cpp (MIT). The grouper's decode has a port of SciPy's `linear_sum_assignment` (BSD-3-Clause): it is credited
 in NOTICE and its license is in `licenses/`.

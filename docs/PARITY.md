@@ -116,3 +116,23 @@ differently: dettato.cpp into string ensemble (247 notes) and synth lead (192), 
 (335) and synth strings (206), the package as published into synth strings (261) with more of them in the trombone track
 (697 notes against 463 and 393). Against the reference instruments of the benchmark recordings the three score the same
 (`docs/BENCHMARK.md`).
+
+## This fork against upstream
+
+Three recordings of 70 to 79 seconds (two songs with drums and a jam in 7/8), f16 weights, `dettato_cli`, Windows 11,
+Core Ultra 9 275HX and RTX 5070 Laptop GPU with Vulkan. Upstream is `705b4f2` on ggml v1.0.0, built with the same
+compiler.
+
+| | CPU | RTX 5070 Laptop, Vulkan |
+|---|---|---|
+| this fork on ggml v1.0.0 | the same MIDI file (one of the three recordings run) | the same MIDI files, byte for byte |
+| this fork on its ggml submodule (1.2.0) | the same MIDI files, byte for byte | 1204 of upstream's 1210 notes, 749 of 752, 1305 of 1307 |
+
+A note counts as the same with its pitch and an onset within 50 ms. So the changes in this fork do not change a note, and
+the newer ggml changes a few on a GPU. That is as much as the device does: upstream's own GPU and CPU runs share 1208, 751
+and 1306 notes. The speed is the same: 4.7, 4.4 and 5.0 s on the GPU against 4.6, 4.4 and 4.9 s.
+
+That comparison is without this fork's corrections (`--no-corrections`), which change notes on purpose
+(`docs/CORRECTIONS.md`).
+
+The static build, the build with run-time backends and libdettato give identical notes.

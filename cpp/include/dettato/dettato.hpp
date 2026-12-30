@@ -32,15 +32,20 @@ struct Device {
     std::string backend; // "Metal", "Vulkan" or "CPU"
     bool integrated = false;
     size_t memory_total = 0; // bytes, 0 when unknown
+    std::string id; // ggml's name for it, e.g. "Vulkan1", "MTL0", "CPU"
 };
 
 /** GPUs in the backend's order, then the CPU (always last). Built once per process; the first call can be slow. */
 std::vector<Device> availableDevices();
 
+/** The index in availableDevices() of the device Auto tries first: the first discrete GPU, else the CPU. */
+size_t defaultDevice();
+
 struct LoadOptions {
     /**
-     * Index into availableDevices(); empty = Auto: the first discrete GPU, else integrated, else the CPU, and the CPU
-     * when that GPU cannot run the networks or has no room for them (error_detail then says why).
+     * Index into availableDevices(); empty = Auto: defaultDevice(), and the CPU when that GPU cannot run the networks
+     * or has no room for them (error_detail then says why). Auto never picks an integrated GPU, which can be slower
+     * than the CPU: name it to use it. Apple's GPUs do not count as integrated.
      */
     std::optional<size_t> device;
 
@@ -83,6 +88,18 @@ struct TranscribeOptions {
 
     /** Run the drum model. It only runs when the source rate is at least 40 kHz (it reads the 7.8-20 kHz band). */
     bool drums = true;
+
+    /**
+     * The recording is one bass part, such as a separated bass stem. The pitched notes then come back as a single
+     * "electric bass" track with one note at a time, without the grouper: faster, and with fewer wrong octaves.
+     */
+    bool bass_line = false;
+
+    /**
+     * Correct what the networks are known to get wrong: one stroke on a drum kit written as two hits. Off gives upstream
+     * dettato.cpp's notes.
+     */
+    bool corrections = true;
 
     /**
      * Returning true makes transcribe() return Error::Cancelled. Polled before every network call, and on the CPU

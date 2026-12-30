@@ -27,15 +27,20 @@ for (const dtt::Note& n : r->notes) {
 }
 ```
 
+This is the C++ API. For a library to load at run time, or for another language, there is a C ABI over the same
+pipeline: `cpp/include/dettato/libdettato_v1.h` documents it. What this page says about devices, memory, threads and
+results holds for both.
+
 ## Devices
 
 `availableDevices()` lists the GPUs ggml finds (Metal, or Vulkan devices in the loader's order), then the CPU, always
-last. Each `Device` has a `name`, a `backend` (`"Metal"`, `"Vulkan"` or `"CPU"`), `integrated` and `memory_total`
+last. Each `Device` has an `id` (ggml's name for it, like `"Vulkan1"`, `"MTL0"` or `"CPU"`), a `name`, a `backend` (`"Metal"`, `"Vulkan"` or `"CPU"`), `integrated` and `memory_total`
 (bytes, 0 when unknown). The list is built once per process; the first call can take a second (the Vulkan loader). On
 Windows, a build with the Vulkan backend on a machine without a Vulkan loader (`vulkan-1.dll`) lists the CPU alone.
 
-`LoadOptions::device` is an index into that list. Left empty, `load()` picks the first discrete GPU, else the first
-integrated one, else the CPU; when that GPU cannot run one of the networks, cannot start or has no room for the weights,
+`LoadOptions::device` is an index into that list. Left empty, `load()` picks `defaultDevice()`: the first discrete GPU
+(Apple's count as one), else the CPU. An integrated GPU is only used when asked for: on the two machines measured it is
+slower than the CPU. (Upstream picks it before the CPU.) When the discrete GPU cannot run one of the networks, cannot start or has no room for the weights,
 it loads on the CPU instead and `error_detail` says why. A device chosen by index is never swapped: it loads there or
 fails.
 
@@ -99,6 +104,10 @@ signal gives an empty transcription, not an error. It returns a `Transcription`:
   `tuning_cents` and the repairer's counts are then 0. All four models are loaded either way.
 - `drums`: run the drum model. It reads the 7.8-20 kHz band, so it only runs when `sample_rate` is at least 40 kHz.
   Below that, there is no drum track.
+- `bass_line`: the recording is one bass part, such as a separated stem. The pitched notes are then one "electric bass"
+  track, one note at a time, and the grouper does not run (`docs/CORRECTIONS.md`). Off by default.
+- `corrections`: write one stroke on a drum kit as one hit (`docs/CORRECTIONS.md`). On by default; off gives upstream's
+  hits.
 - `should_cancel`: returning true ends the call with `Error::Cancelled`. Polled between the stages, before every
   network call, after each batch of windows, in the drum model's host steps, and on the CPU also inside the networks at
   every graph node, so keep it cheap (reading a flag). The drums run on a second thread on a GPU and poll it too, but it

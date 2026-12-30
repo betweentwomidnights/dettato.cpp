@@ -105,7 +105,7 @@ threads on a busy machine), which is why the default is half the logical CPUs (1
 
 **Integrated GPU.** On the same machine's Intel Arc graphics (Arrow Lake, Mesa Vulkan driver) the pipeline runs and
 gives the CPU's notes (30 s clip: the same pitched notes, drum hits and tracks), but takes 231 s for the song, slower
-than the CPU's performance cores. The automatic device choice still prefers an integrated GPU to the CPU.
+than the CPU's performance cores. So this fork's automatic device choice goes from a discrete GPU straight to the CPU.
 
 ## Memory
 
