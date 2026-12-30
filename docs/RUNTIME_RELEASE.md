@@ -52,9 +52,9 @@ const dettato_api_v1* api = ((const dettato_api_v1* (*)(uint32_t))
 - Give it the recording at its own sample rate. The drum model needs 40 kHz or more.
 - The library loads its backends from its own folder, not from the host's folder or the working directory.
 
-**The first run on a GPU is slow.** The graphics driver compiles the shaders the first time it sees them and keeps the
-result: about 20 seconds instead of 5 for a 70 second recording on an RTX 5070 Laptop GPU. A driver update starts that
-over.
+**The first run on a GPU is slow.** The graphics driver compiles the shaders and keeps the result, for each program by
+itself: a 70 second recording took 21 seconds the first time and 4.4 after that, on an RTX 5070 Laptop GPU with NVIDIA's
+driver. So a plugin waits once in every DAW. Upstream does the same.
 
 **The ggml libraries have names of their own** (`dettato-ggml.dll`, `libdettato-ggml.so`). Windows binds an import to any
 DLL of that name that is already loaded, from whatever folder. A DAW that has loaded another plugin's `ggml.dll` would
