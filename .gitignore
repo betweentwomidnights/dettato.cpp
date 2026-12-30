@@ -4,3 +4,4 @@ testdata/
 .venv/
 __pycache__/
 *.log
+dist*/
