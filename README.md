@@ -17,9 +17,11 @@ made it so dettato can be a backend for [NeuralNote](https://github.com/DamRsn/N
 > - a device order that skips integrated GPUs, which are slower than the CPU here: a discrete GPU, else the CPU;
 > - in `dettato_cli`: every note in the JSON, devices by name (`--device Vulkan1`), `--version`, and paths in any language on
 >   Windows;
+> - two corrections to the notes: a mode for bass stems that gets the octaves right, and one hit for one drum stroke
+>   ([docs/CORRECTIONS.md](docs/CORRECTIONS.md));
 > - scripts that package it for Windows, Linux and macOS ([docs/RUNTIME_RELEASE.md](docs/RUNTIME_RELEASE.md)).
 >
-> The networks and their graphs are untouched. With upstream's own ggml this fork writes the same MIDI files, byte for
+> The networks and their graphs are untouched. With upstream's own ggml and `--no-corrections` this fork writes the same MIDI files, byte for
 > byte; [docs/PARITY.md](docs/PARITY.md#this-fork-against-upstream) has the check, and what the newer ggml changes.
 > Measurements elsewhere in these docs are upstream's.
 
@@ -130,6 +132,9 @@ input fails without writing output and reports the available track names.
 
 Use `--drums-only` to run only the drum model. It skips the pitched models, so
 it is several times faster, and the output has the drum track alone.
+
+Use `--bass-line` for a separated bass stem. It writes one bass track, one note at
+a time, and gets more octaves right ([docs/CORRECTIONS.md](docs/CORRECTIONS.md)).
 
 ## Using It From a Plugin or Another Language
 

@@ -104,6 +104,7 @@ add_library(dettato_ggml STATIC
     src/drums/nets.cpp
     src/drums/decode.cpp
     src/drums/drums.cpp
+    src/corrections/corrections.cpp
 )
 target_include_directories(dettato_ggml
     PUBLIC  include

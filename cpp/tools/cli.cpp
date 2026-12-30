@@ -1,7 +1,10 @@
 //   dettato_cli MODEL.gguf IN.wav [IN2.wav ...] -o OUTDIR [--device auto|cpu|N|ID] [--threads N] [--no-drums]
-//               [--drums-only] [--only NAME[,NAME...]] [--verbose] [--list-devices] [--version]
+//               [--drums-only] [--bass-line] [--no-corrections] [--only NAME[,NAME...]] [--verbose]
+//               [--list-devices] [--version]
 //
 // --drums-only runs the drum model alone (no pitched notes), --no-drums everything but it.
+// --bass-line is for a recording of one bass part, such as a separated stem: one track, one note at a time.
+// --no-corrections leaves the notes as upstream dettato.cpp writes them.
 // --only keeps the tracks whose instrument name contains one of the names (case-insensitive), e.g. --only drums.
 // --device takes a number or an id of --list-devices. auto is the first discrete GPU, else the CPU.
 // --verbose prints the library's log on stderr: the time of every stage, and why a device was passed over.
@@ -53,7 +56,7 @@ int main(int argc, char** argv)
     std::vector<std::string> inputs;
     std::string model, out_dir = ".", device = "auto";
     int threads = 0;
-    bool drums = true, pitched = true, verbose = false;
+    bool drums = true, pitched = true, bass_line = false, corrections = true, verbose = false;
 
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -68,6 +71,10 @@ int main(int argc, char** argv)
             drums = false;
         } else if (a == "--drums-only") {
             pitched = false;
+        } else if (a == "--bass-line") {
+            bass_line = true;
+        } else if (a == "--no-corrections") {
+            corrections = false;
         } else if (a == "--verbose") {
             verbose = true;
         } else if (a == "--only") {
@@ -129,7 +136,8 @@ int main(int argc, char** argv)
     if (model.empty() || inputs.empty()) {
         std::fprintf(stderr,
                      "usage: %s MODEL.gguf IN.wav [...] -o OUTDIR [--device auto|cpu|N|ID] [--threads N] [--no-drums]\n"
-                     "       [--drums-only] [--only NAME[,NAME...]] [--verbose] [--list-devices] [--version]\n",
+                     "       [--drums-only] [--bass-line] [--no-corrections] [--only NAME[,NAME...]] [--verbose]\n"
+                     "       [--list-devices] [--version]\n",
                      argv[0]);
         return 2;
     }
@@ -197,6 +205,8 @@ int main(int argc, char** argv)
                                      return std::string("drums").find(o) != std::string::npos;
                                  }));
             to.pitched = pitched;
+            to.bass_line = bass_line;
+            to.corrections = corrections;
             const auto t = std::chrono::steady_clock::now();
             auto r = pipe->transcribe(a.samples, a.rate, to);
             const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();

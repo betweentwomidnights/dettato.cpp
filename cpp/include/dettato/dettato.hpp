@@ -90,6 +90,18 @@ struct TranscribeOptions {
     bool drums = true;
 
     /**
+     * The recording is one bass part, such as a separated bass stem. The pitched notes then come back as a single
+     * "electric bass" track with one note at a time, without the grouper: faster, and with fewer wrong octaves.
+     */
+    bool bass_line = false;
+
+    /**
+     * Correct what the networks are known to get wrong: one stroke on a drum kit written as two hits. Off gives upstream
+     * dettato.cpp's notes.
+     */
+    bool corrections = true;
+
+    /**
      * Returning true makes transcribe() return Error::Cancelled. Polled before every network call, and on the CPU
      * inside them too, so it should be cheap, and it must not throw. It can be called from a second thread, never from
      * two at once.

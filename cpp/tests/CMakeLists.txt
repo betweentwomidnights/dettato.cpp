@@ -10,6 +10,7 @@ FetchContent_MakeAvailable(Catch2)
 
 add_executable(dettato_tests
     test_api.cpp
+    test_corrections.cpp
     test_decode.cpp
     test_dsp.cpp
     test_io.cpp

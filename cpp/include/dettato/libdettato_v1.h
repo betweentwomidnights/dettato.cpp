@@ -130,6 +130,11 @@ typedef struct {
     int32_t pitched;            /* default 1: the pitched notes, in their instrument tracks */
     int32_t drums;              /* default 1: the drum track. Needs a sample_rate of 40000 or more; without it there is
                                    no drum track and no error */
+    int32_t bass_line;          /* default 0. 1: the recording is one bass part, such as a separated stem. The pitched
+                                   notes come back as one "electric bass" track, one note at a time; it is faster, and
+                                   gets more octaves right */
+    int32_t corrections;        /* default 1: write one stroke on a drum kit as one hit. 0: the hits as upstream
+                                   dettato.cpp writes them */
     uint32_t reserved;
     const float* samples;       /* mono; not finite is read as silence */
     uint64_t n_samples;

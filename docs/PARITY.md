@@ -132,4 +132,7 @@ A note counts as the same with its pitch and an onset within 50 ms. So the chang
 the newer ggml changes a few on a GPU. That is as much as the device does: upstream's own GPU and CPU runs share 1208, 751
 and 1306 notes. The speed is the same: 4.7, 4.4 and 5.0 s on the GPU against 4.6, 4.4 and 4.9 s.
 
+That comparison is without this fork's corrections (`--no-corrections`), which change notes on purpose
+(`docs/CORRECTIONS.md`).
+
 The static build, the build with run-time backends and libdettato give identical notes.

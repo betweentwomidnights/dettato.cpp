@@ -15,6 +15,7 @@
 
 #include "backend.hpp"
 #include "common.hpp"
+#include "corrections/corrections.hpp"
 #include "drums/drums.hpp"
 #include "dsp/resample.hpp"
 #include "evidence/evidence.hpp"
@@ -513,12 +514,17 @@ Transcription Pipeline::Impl::transcribe(std::span<const float> mono, double sam
         DTT_REQUIRE(Error::Cancelled, report(Stage::Repairing, 0.0f), "cancelled");
 
         RepairInfo ri;
-        const auto repaired = rep->repair(maps, tnotes, *ev_sink, &ri);
+        auto repaired = rep->repair(maps, tnotes, *ev_sink, &ri);
         ev_sink.reset();
         lap("decode + evidence repairer");
         out.notes_transcribed = ri.transcribed;
         out.notes_dropped = ri.dropped;
         out.notes_inserted = ri.inserted;
+
+        if (o.bass_line) {
+            repaired = bassLine(OctaveProbe(y.data(), y.size(), be->threads()), std::move(repaired));
+            lap("bass line");
+        }
 
         // 4. the grouper, from the store (it recomputes the few windows the store lacks for some note)
         DTT_REQUIRE(Error::Cancelled, report(Stage::Grouping, 0.0f), "cancelled");
@@ -532,7 +538,17 @@ Transcription Pipeline::Impl::transcribe(std::span<const float> mono, double sam
 
         std::vector<GroupTrack> tracks;
 
-        if (!notes3.empty()) {
+        if (o.bass_line && !notes3.empty()) {
+            GroupTrack bass {"electric_bass", 33, {}};
+
+            for (size_t i = 0; i < notes3.size(); i++) {
+                const auto& [on, off, pitch] = notes3[i];
+                const double velocity = std::clamp(std::round(repaired[i].score * 127.0), 1.0, 127.0);
+                bass.notes.push_back({on * rt.r, off * rt.r, pitch, velocity});
+            }
+
+            tracks.push_back(std::move(bass));
+        } else if (!notes3.empty()) {
             // the grouper's two halves take about the same time: its features (recomputing the windows the store lacks)
             // and its network + decode
             const GroupFeatures f =
@@ -569,7 +585,8 @@ Transcription Pipeline::Impl::transcribe(std::span<const float> mono, double sam
         }
 
         lap(alongside ? "drums (waiting for)" : "drums");
-        const auto& hits = dres.hits;
+        const auto hits =
+            o.corrections && dres.info.model == "drum-kit" ? mergeDoubledHits(dres.hits) : dres.hits;
         out.drum_model = dres.info.model;
 
         if (!hits.empty()) {

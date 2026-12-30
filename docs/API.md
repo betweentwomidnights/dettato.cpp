@@ -104,6 +104,10 @@ signal gives an empty transcription, not an error. It returns a `Transcription`:
   `tuning_cents` and the repairer's counts are then 0. All four models are loaded either way.
 - `drums`: run the drum model. It reads the 7.8-20 kHz band, so it only runs when `sample_rate` is at least 40 kHz.
   Below that, there is no drum track.
+- `bass_line`: the recording is one bass part, such as a separated stem. The pitched notes are then one "electric bass"
+  track, one note at a time, and the grouper does not run (`docs/CORRECTIONS.md`). Off by default.
+- `corrections`: write one stroke on a drum kit as one hit (`docs/CORRECTIONS.md`). On by default; off gives upstream's
+  hits.
 - `should_cancel`: returning true ends the call with `Error::Cancelled`. Polled between the stages, before every
   network call, after each batch of windows, in the drum model's host steps, and on the CPU also inside the networks at
   every graph node, so keep it cheap (reading a flag). The drums run on a second thread on a GPU and poll it too, but it

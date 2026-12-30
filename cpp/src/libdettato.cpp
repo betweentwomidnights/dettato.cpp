@@ -154,6 +154,7 @@ void DETTATO_CALL request_init(dettato_request_v1* r)
     if (clear(r, DETTATO_REQUEST_V1_MIN_SIZE)) {
         r->pitched = 1;
         r->drums = 1;
+        r->corrections = 1;
     }
 }
 
@@ -300,6 +301,8 @@ dettato_status_v1 DETTATO_CALL transcribe(dettato_context* context,
         dtt::TranscribeOptions options;
         options.pitched = request->pitched != 0;
         options.drums = request->drums != 0;
+        options.bass_line = request->bass_line != 0;
+        options.corrections = request->corrections != 0;
 
         if (request->should_cancel != nullptr) {
             options.should_cancel = [request] { return request->should_cancel(request->callback_user) != 0; };

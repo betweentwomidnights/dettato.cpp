@@ -146,6 +146,7 @@ int main(int argc, char** argv) {
     dettato_request_v1 req;
     memset(&req, 0, sizeof req); req.size = sizeof req; api->request_init(&req);
     check(req.pitched == 1 && req.drums == 1 && !req.samples, "request_init asks for pitched notes and drums");
+    check(req.corrections == 1 && req.bass_line == 0, "request_init corrects the notes and expects no bass line");
     dettato_result_v1 res;
     memset(&res, 0, sizeof res); res.size = sizeof res; api->result_init(&res);
     check(api->transcribe(NULL, &req, &res, &err) == DETTATO_STATUS_INVALID_ARGUMENT_V1,
@@ -203,6 +204,14 @@ int main(int argc, char** argv) {
         check(found == 15, "the four plucked notes are there");
         api->result_free(&res);
         check(!res.notes && !res.owner, "result_free empties the result");
+        req.bass_line = 1;
+        req.drums = 0;
+        st = api->transcribe(ctx, &req, &res, &err);
+        check(st == DETTATO_STATUS_OK_V1 && res.n_tracks == 1 && res.tracks[0].program == 33 && res.n_notes >= 4,
+              "a bass line is one track");
+        api->result_free(&res);
+        req.bass_line = 0;
+        req.drums = 1;
         free(x);
 
         if (argc > 6) {
