@@ -113,6 +113,12 @@ target_link_libraries(dettato_ggml PUBLIC ggml ${CMAKE_DL_LIBS})
 set_target_properties(dettato_ggml PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(dettato_ggml PUBLIC cxx_std_23)
 
+# pocketfft transforms frames several at a time and the rest one by one. Where the CPU always has fused multiply-adds
+# (ARM64), GCC fuses the two differently, and a frame's last bits then depend on the frames computed with it.
+if(NOT MSVC)
+    set_source_files_properties(src/dsp/stft.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
 # The GPU backend of the ggml in use (the host's or the fetched one) that needs care on Windows.
 if(GGML_BACKEND_DL)
     target_compile_definitions(dettato_ggml PRIVATE DETTATO_BACKEND_DL)
