@@ -144,6 +144,10 @@ for a in arm64 x86_64; do
   done
 done
 
+# No folder of the build machine: on a maintainer's Mac it names the account.
+paths="$(grep -rlaF -e "$ROOT/" -e "$HOME/" "$STAGE" || true)"
+[ -z "$paths" ] || fail "the package contains this machine's folder paths: $paths"
+
 if [ "$SIGN" = 1 ]; then
   for f in libdettato.dylib dettato_cli; do
     codesign --force --options runtime --timestamp --sign "$DETTATO_SIGN_IDENTITY" "$STAGE/$f"

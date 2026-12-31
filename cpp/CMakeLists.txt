@@ -15,6 +15,13 @@ option(DETTATO_BUILD_TESTS "Build the test suite (fetches Catch2)" ${PROJECT_IS_
 option(DETTATO_SHARED "Build libdettato, the C ABI library (include/dettato/libdettato_v1.h)" ${PROJECT_IS_TOP_LEVEL})
 option(DETTATO_NATIVE "Optimize ggml for the build machine's CPU (never for a shipped build)" OFF)
 
+# ggml's asserts put __FILE__ in the binary: a path from the repository's root, not from the build machine's home folder.
+# MSVC has no documented option for this.
+if(PROJECT_IS_TOP_LEVEL AND NOT MSVC)
+    get_filename_component(DETTATO_REPOSITORY "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-ffile-prefix-map=${DETTATO_REPOSITORY}/=>")
+endif()
+
 # --- ggml -----------------------------------------------------------------
 #
 # The ggml submodule: betweentwomidnights/ggml, at the commit mrt.cpp pins. It descends from ggml v1.0.0, which upstream

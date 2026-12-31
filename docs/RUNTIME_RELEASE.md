@@ -78,8 +78,9 @@ ci/package-macos.sh --version v0.1.0 --check-model dettato-f16.gguf
 ```
 
 Each one builds, runs the tests, and then checks what it staged from another folder: that the version matches, that the
-library finds its backends beside itself, and that it transcribes. `.github/workflows/release.yml` runs all three when a
-release is published. Started by hand without a tag, it is a dry run that publishes nothing.
+library finds its backends beside itself, and that it transcribes. The Linux and macOS scripts also refuse a package that
+contains the build machine's folder paths. `.github/workflows/release.yml` runs all three when a release is published.
+Started by hand without a tag, it is a dry run that publishes nothing.
 
 Signing the macOS package takes these repository secrets, the same ones stems.cpp uses: `MACOS_CERT_P12`,
 `MACOS_CERT_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_NOTARY_KEY_P8`, `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID`. A release
